@@ -157,7 +157,7 @@ document.addEventListener("submit",async e=>{
  if(e.target.id==="cloud-login"){
    try{await login(email)}catch(ex){status("Could not send sign-in email: "+ex.message)}
  }else{
-   const token=String(data.get("token")||"").trim().replace(/\\s+/g,"");
+   const token=String(data.get("token")||"").trim().replace(/\s+/g,"");
    try{await verifyCode(email,token)}catch(ex){status("Could not verify code: "+ex.message)}
  }
 });
