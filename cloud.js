@@ -5,7 +5,7 @@ const cfg=window.FARM_TALLY_SUPABASE||{};
 const STORE="farm-tally-cloud-v1";
 const DETAILS=(()=>{try{return JSON.parse(localStorage.getItem(STORE)||"{}")}catch{return {}}})();
 let client=null,user=null,revision=Number(DETAILS.revision||0),pairedUser=DETAILS.userId||"",dirty=!!DETAILS.dirty;
-let busy=false,conflict=false,checking=false,lastMessage="",lastCheck=0,saveTimer=null;
+let busy=false,conflict=false,checking=false,lastMessage="",lastCheck=0,saveTimer=null,pendingEmail="";
 const configured=()=>!!(cfg.url&&cfg.publishableKey);
 const isPaired=()=>!!user&&pairedUser===user.id;
 const esc=x=>escapeHTML(x);
@@ -17,8 +17,10 @@ function settingsHTML(){
   if(!client)return '<article class="card"><h3>☁ Cloud sync</h3><p>Connecting to cloud service… Local saving is still available.</p></article>';
   let out='<article class="card"><h3>☁ Cloud sync</h3><p class="muted">Use the same email address on both devices, even if your Google accounts are different.</p>';
   if(!user){
-    out+='<form id="cloud-login"><label class="field">Your email address<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label><button class="btn" type="submit">Email me a sign-in link</button></form>';
-    out+='<p class="muted">The email link signs you into your own private Farm Tally cloud storage. On each device, open the sign-in link in the browser where you use Farm Tally.</p>';
+    out+='<form id="cloud-login"><label class="field">Your email address<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label><button class="btn" type="submit">Send sign-in code</button></form>';
+    out+='<p class="muted">Use the same email on your phone and tablet. Stay on this page, then enter the code from your email below.</p>';
+    out+='<form id="cloud-verify"><label class="field">Email address<input name="email" type="email" autocomplete="email" value="'+esc(pendingEmail)+'" placeholder="you@example.com" required></label><label class="field">6-digit email code<input name="token" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" placeholder="123456" required></label><button class="btn" type="submit">Verify code and sign in</button></form>';
+    out+='<p class="muted">The email must contain a code, not only a link. If it only contains a link, the Supabase email template needs changing as described in the setup instructions.</p>';
   }else{
     out+='<p><strong>Signed in:</strong> '+esc(user.email||"Farm Tally user")+'</p>';
     out+='<p class="tip">'+(isPaired()?(conflict?'⚠ Your device and cloud have different unsaved changes. Choose which copy to keep.':dirty?'Local changes waiting to sync.':'✓ Linked to this account. Changes sync automatically when online.'):'This device is not linked to this account yet. Choose where to start:')+'</p>';
@@ -130,16 +132,34 @@ async function push(){
 }
 async function login(email){
  if(!client)return;
- const {error}=await client.auth.signInWithOtp({email,emailRedirectTo:location.origin+location.pathname});
+ // The redirect setting belongs under options, not at the root of credentials.
+ // For code-only emails, Supabase does not need to navigate to this URL.
+ const {error}=await client.auth.signInWithOtp({email,options:{emailRedirectTo:location.origin+location.pathname}});
  if(error)throw error;
- status("Sign-in email sent. Open its link on this device, then return to Farm Tally.");
+ pendingEmail=email;
+ status("Sign-in email sent. Copy the 6-digit code here without leaving Farm Tally.");
+}
+async function verifyCode(email,token){
+ if(!client)return;
+ const {data,error}=await client.auth.verifyOtp({email,token,type:"email"});
+ if(error)throw error;
+ if(!data?.session)throw new Error("The code wasn't accepted. Check the email and try again.");
+ pendingEmail="";
+ await sessionChanged(data.session);
+ status("Signed in successfully. Choose your phone's existing counts or download your cloud counts.");
 }
 document.addEventListener("submit",async e=>{
- if(e.target.id!=="cloud-login")return;
- e.preventDefault();const email=new FormData(e.target).get("email")?.trim();
+ if(e.target.id!=="cloud-login"&&e.target.id!=="cloud-verify")return;
+ e.preventDefault();
+ const data=new FormData(e.target);
+ const email=String(data.get("email")||"").trim();
  if(!email)return;
- status("Sending sign-in email…");
- try{await login(email)}catch(ex){status("Could not send sign-in email: "+ex.message)}
+ if(e.target.id==="cloud-login"){
+   try{await login(email)}catch(ex){status("Could not send sign-in email: "+ex.message)}
+ }else{
+   const token=String(data.get("token")||"").trim().replace(/\\s+/g,"");
+   try{await verifyCode(email,token)}catch(ex){status("Could not verify code: "+ex.message)}
+ }
 });
 document.addEventListener("click",async e=>{
  const button=e.target.closest("button[data-cloud]");
