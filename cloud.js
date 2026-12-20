@@ -18,12 +18,14 @@ function settingsHTML(){
   let out='<article class="card"><h3>☁ Cloud sync</h3><p class="muted">Use the same email address on both devices, even if your Google accounts are different.</p>';
   if(!user){
     out+='<form id="cloud-login"><label class="field">Your email address<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label><button class="btn" type="submit">Send sign-in code</button></form>';
+    out+='<details style="margin:12px 0"><summary style="cursor:pointer;font-weight:700;color:#285e3c">Already set a password? Sign in without email</summary><form id="cloud-password-login"><label class="field">Email<input name="email" type="email" autocomplete="username" required></label><label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label><button class="btn" type="submit">Sign in with password</button></form></details>';
     out+='<p class="muted">Use the same email on your phone and tablet. Stay on this page, then enter the code from your email below.</p>';
     out+='<form id="cloud-verify"><label class="field">Email address<input name="email" type="email" autocomplete="email" value="'+esc(pendingEmail)+'" placeholder="you@example.com" required></label><label class="field">6-digit email code<input name="token" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" placeholder="123456" required></label><button class="btn" type="submit">Verify code and sign in</button></form>';
     out+='<p class="muted">The email must contain a code, not only a link. If it only contains a link, the Supabase email template needs changing as described in the setup instructions.</p>';
   }else{
     out+='<p><strong>Signed in:</strong> '+esc(user.email||"Farm Tally user")+'</p>';
     out+='<p class="tip">'+(isPaired()?(conflict?'⚠ Your device and cloud have different unsaved changes. Choose which copy to keep.':dirty?'Local changes waiting to sync.':'✓ Linked to this account. Changes sync automatically when online.'):'This device is not linked to this account yet. Choose where to start:')+'</p>';
+    out+='<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;color:#285e3c">Set or change a password for future sign-ins</summary><p class="muted">After you set a password, you can sign into Farm Tally on your other device without requesting an email every time.</p><form id="cloud-set-password"><label class="field">New password (at least 12 characters)<input name="password" type="password" autocomplete="new-password" minlength="12" required></label><button class="btn ghost" type="submit">Save password</button></form></details>';
     out+='<div class="buttons">';
     out+=button("pull","⬇ Use cloud data on this device","btn");
     out+=button("push","⬆ Upload this device to cloud");
@@ -149,16 +151,37 @@ async function verifyCode(email,token){
  status("Signed in successfully. Choose your phone's existing counts or download your cloud counts.");
 }
 document.addEventListener("submit",async e=>{
- if(e.target.id!=="cloud-login"&&e.target.id!=="cloud-verify")return;
+ const id=e.target.id;
+ if(!["cloud-login","cloud-verify","cloud-password-login","cloud-set-password"].includes(id))return;
  e.preventDefault();
- const data=new FormData(e.target);
- const email=String(data.get("email")||"").trim();
- if(!email)return;
- if(e.target.id==="cloud-login"){
-   try{await login(email)}catch(ex){status("Could not send sign-in email: "+ex.message)}
- }else{
-   const token=String(data.get("token")||"").trim().replace(/\s+/g,"");
+ const formData=new FormData(e.target);
+ const email=String(formData.get("email")||"").trim();
+ const password=String(formData.get("password")||"");
+ if(id==="cloud-login"){
+   if(!email)return;
+   try{await login(email)}catch(ex){
+     const limit=/rate limit/i.test(ex.message||"");
+     status(limit?"Supabase has reached its email limit. Do not keep requesting emails. If you already have a password, use password sign-in; otherwise try again after the email limit resets.":"Could not send sign-in email: "+ex.message)
+   }
+ }else if(id==="cloud-verify"){
+   if(!email)return;
+   const token=String(formData.get("token")||"").trim().replace(/\\s+/g,"");
    try{await verifyCode(email,token)}catch(ex){status("Could not verify code: "+ex.message)}
+ }else if(id==="cloud-password-login"){
+   if(!email||!password)return;
+   try{
+     const {data,error}=await client.auth.signInWithPassword({email,password});
+     if(error)throw error;
+     await sessionChanged(data.session);
+     status("Signed in using your password.");
+   }catch(ex){status("Password sign-in failed: "+ex.message)}
+ }else if(id==="cloud-set-password"){
+   if(!user||password.length<12){status("Sign in first and use a password of at least 12 characters.");return}
+   try{
+     const {error}=await client.auth.updateUser({password});
+     if(error)throw error;
+     status("Password saved. You can now sign in on your phone or tablet without another email.");
+   }catch(ex){status("Could not save password: "+ex.message)}
  }
 });
 document.addEventListener("click",async e=>{
