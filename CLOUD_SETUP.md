@@ -20,3 +20,17 @@ Farm Tally stays available offline. Cloud sync requires a separate **Supabase pr
 - Data sync happens only while both devices are online and signed in. Local edits continue to save offline.
 - If the server has a newer revision, Farm Tally blocks the save, asks you to choose between your local copy and the cloud copy, and retains local data until you decide.
 - Don't clear browser data or remove the app before exporting a backup.
+
+## Use email codes instead of redirect links
+
+The Farm Tally sign-in screen accepts a six-digit email code directly without following a redirect link. To make Supabase send the code rather than a Magic Link:
+
+1. Open [Supabase Authentication email templates](https://supabase.com/dashboard/project/wkdxbramkyjkvihshbwd/auth/templates).
+2. Open the **Magic Link** template. Replace its body with:
+
+   `<h2>Your Farm Tally sign-in code</h2><p>Enter this code in Farm Tally:</p><p><strong>{{ .Token }}</strong></p><p>If you did not request this code, ignore this email.</p>`
+
+3. Save the template. If your first sign-in sends a **Confirm signup** email rather than Magic Link, set that template to use `{{ .Token }}` too, or confirm the signup once.
+4. In Farm Tally > Settings > Cloud sync, enter your email, tap **Send sign-in code**, then enter the six digits in the form beneath it. Do not click an email link.
+
+This avoids redirects through browsers that cannot open them. Keep the Site URL set to the GitHub Pages website for any future link-based sign-ins. Always export a backup before pairing cloud sync.
