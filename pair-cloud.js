@@ -10,7 +10,7 @@ let revision=Number.isSafeInteger(old.revision)?old.revision:0;
 let dirty=!!old.dirty;
 let busy=false, conflict=false, notice="", lastCheck=0, timer=null;
 let draft="";
-let ready=!!key;
+let ready=!!key,monitorStarted=false;
 function persist(){if(key)localStorage.setItem(STORAGE,JSON.stringify({key,revision,dirty}));else localStorage.removeItem(STORAGE)}
 function toast(text){notice=text;render()}
 function esc(s){return escapeHTML(s)}
@@ -75,7 +75,7 @@ async function syncSave(){
   else toast("Could not sync yet: "+e.message);
  }finally{busy=false}
 }
-async function readRemote(){
+async function readRemote(manual=false){
  if(!ready||busy||!navigator.onLine)return;
  if(Date.now()-lastCheck<1800)return;
  lastCheck=Date.now();busy=true;
@@ -89,7 +89,7 @@ async function readRemote(){
    state=remote.data;revision=Number(remote.revision);dirty=false;persist();
    selected=main().id;draw();toast("Latest counts received from the other device.");
   }else if(dirty){setTimeout(syncSave,100)}
-  else toast("Your farms are up to date.");
+  else if(manual)toast("Your farms are up to date.");
  }catch(e){toast("Sync check failed: "+e.message)}
  finally{busy=false}
 }
@@ -101,7 +101,7 @@ async function create(){
   const secret=newKey();
   const remote=await api("create",{data:state},secret);
   key=secret;ready=true;revision=Number(remote.revision)||1;dirty=false;conflict=false;persist();
-  toast("Your farms are ready to share. Copy the pairing link to your other device.");
+  beginMonitoring();toast("Your farms are ready to share. Copy the pairing link to your other device.");
  }catch(e){toast("Could not create collection: "+e.message+". Your local counts are safe.")}
  finally{busy=false}
 }
@@ -116,7 +116,7 @@ async function join(value){
   if(!confirm("Use the shared farms on this device? This will replace the counts shown here. Export a backup first if you need this device's current counts."))return;
   key=secret;ready=true;revision=Number(remote.revision);dirty=false;conflict=false;persist();
   state=remote.data;selected=main().id;save();draw();
-  toast("Connected! This device now uses the same farms as your other device.");
+  beginMonitoring();toast("Connected! This device now uses the same farms as your other device.");
  }catch(e){toast("Unable to join: "+e.message+". Local counts have not been changed.")}
  finally{busy=false}
 }
@@ -165,11 +165,18 @@ document.addEventListener("click",e=>{
  const action=button.dataset.pair;
  if(action==="create")create();
  else if(action==="copy")copyLink();
- else if(action==="check"){lastCheck=0;readRemote()}
+ else if(action==="check"){lastCheck=0;readRemote(true)}
  else if(action==="disconnect")disconnect();
  else if(action==="get")getShared();
  else if(action==="replace")replaceShared();
 });
+function beginMonitoring(){
+ if(monitorStarted)return;
+ monitorStarted=true;
+ setInterval(()=>{if(ready&&document.visibilityState==="visible"&&!busy&&!conflict){if(dirty)syncSave();else readRemote()}},12000);
+ document.addEventListener("visibilitychange",()=>{if(ready&&document.visibilityState==="visible"&&!busy){if(dirty)syncSave();else readRemote()}});
+ setTimeout(()=>{if(ready){if(dirty)syncSave();else readRemote()}},1500);
+}
 function start(){
  const match=new URLSearchParams(location.hash.replace(/^#/,"")).get("pair");
  if(match){
@@ -180,12 +187,9 @@ function start(){
   else{toast("This device already has a pairing key. You can join a different collection in Settings.");}
  }
  render();
- if(ready){
-  setInterval(()=>{if(document.visibilityState==="visible"&&!busy&&!conflict){if(dirty)syncSave();else readRemote()}},12000);
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&!busy){if(dirty)syncSave();else readRemote()}});
-  setTimeout(()=>{if(dirty)syncSave();else readRemote()},1500);
- }
+ if(ready)beginMonitoring();
 }
+
 window.farmCloud={settingsHTML:statusHTML,localChanged,checkCloud:readRemote};
 start();
 })();
