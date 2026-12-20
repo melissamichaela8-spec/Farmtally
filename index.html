@@ -27,10 +27,38 @@ const step=c=>c<1000?25:50;
 const sum=(t,k)=>state.farms.reduce((a,f)=>a+n(f[t].stock[k]),0);
 function notify(msg){const x=$("toast");x.textContent=msg;x.classList.add("show");setTimeout(()=>x.classList.remove("show"),2700)}
 function save(){localStorage.setItem(KEY,JSON.stringify(state))}
-function change(fn){undo.push(JSON.stringify(state));if(undo.length>15)undo.shift();fn();save();draw()}
+function change(fn,redraw=true){undo.push(JSON.stringify(state));if(undo.length>15)undo.shift();fn();save();if(redraw)draw()}
 const opts=(arr,id)=>arr.map(f=>'<option value="'+f.id+'" '+(f.id===id?'selected':'')+'>'+escapeHTML(f.name)+'</option>').join("");
-function rows(f,t,edit=false){const req=need(f,t);return '<div class="rows"><div class="head">Material</div><div class="head">Have</div><div class="head">Need</div><div class="head">Short</div>'+
+function rows(f,t,edit=false){const req=need(f,t);return '<div class="rows" data-rows-farm="'+f.id+'" data-rows-type="'+t+'"><div class="head">Material</div><div class="head">Have</div><div class="head">Need</div><div class="head">Short</div>'+
  items[t].map(([k,label])=>{const x=n(f[t].stock[k]),short=Math.max(0,req-x);return '<div class="name">'+label+'<small>'+sum(t,k)+' across farms</small></div>'+(edit?'<input type="number" min="0" data-edit="stock" data-id="'+f.id+'" data-type="'+t+'" data-key="'+k+'" value="'+x+'">':'<div class="num">'+x+'</div>')+'<div class="num">'+req+'</div><div class="num '+(short?'short':'ready')+'">'+(short?"−"+short:"✓")+'</div>'}).join("")+'</div>'}
+function refreshVisibleFarmNumbers(f,t){
+  if(!f||!items[t])return;
+  const container=document.querySelector('.view:not([hidden])');
+  if(!container)return;
+  const req=need(f,t);
+  const row=container.querySelector('.rows[data-rows-farm="'+CSS.escape(f.id)+'"][data-rows-type="'+t+'"]');
+  if(row){
+    items[t].forEach(([k],i)=>{
+      const start=4+i*4;
+      const stock=n(f[t].stock[k]);
+      const name=row.children[start],have=row.children[start+1],required=row.children[start+2],short=row.children[start+3];
+      if(name){const small=name.querySelector('small');if(small)small.textContent=sum(t,k)+' across farms'}
+      if(have&&!have.matches('input'))have.textContent=stock;
+      if(required)required.textContent=req;
+      if(short){const missing=Math.max(0,req-stock);short.textContent=missing?'−'+missing:'✓';short.classList.toggle('short',!!missing);short.classList.toggle('ready',!missing)}
+    });
+  }
+  const capacity=f[t].capacity;
+  const panels=container.querySelectorAll('#farms .grid > .card');
+  const panel=panels[t==='barn'?0:1];
+  if(panel){const tag=panel.querySelector('.tag');if(tag)tag.textContent=capacity+' → '+(capacity+step(capacity))}
+  for(const card of container.querySelectorAll('.farm-choice[data-id]')){
+    if(card.dataset.id===f.id){
+      const detail=card.querySelectorAll('.farm-card-info span')[t==='barn'?0:1];
+      if(detail)detail.textContent=(t==='barn'?'🏠 Barn: ':'🌾 Silo: ')+capacity;
+    }
+  }
+}
 function overview(){const f=main();let out='<div class="heading"><h2>Main farm upgrades</h2><button class="btn ghost" data-action="undo">↶ Undo</button></div><div class="grid">';
 for(const t of types){const req=need(f,t),ready=items[t].filter(([k])=>f[t].stock[k]>=req).length;out+='<article class="card"><div class="heading"><h3>'+(t==="barn"?"🏠 Barn":"🌾 Silo")+'</h3><span class="tag">'+f[t].capacity+' → '+(f[t].capacity+step(f[t].capacity))+'</span></div><p class="muted">'+ready+'/3 materials ready · '+req+' of each required</p>'+rows(f,t)+'<button class="btn ghost" data-tab="farms">Update inventory</button></article>'}out+='</div><div class="heading"><h2>Baby farm donations</h2></div><article class="card">';
 let transfers=0;for(const t of types)for(const [k,label] of items[t]){let left=Math.max(0,need(f,t)-f[t].stock[k]);for(const donor of state.farms.filter(a=>a.id!==f.id)){let qty=Math.min(left,n(donor[t].stock[k]));if(qty){out+='<p><strong>'+qty+' '+label+'</strong> from '+escapeHTML(donor.name)+' <button class="btn ghost" data-action="transfer" data-from="'+donor.id+'" data-to="'+f.id+'" data-type="'+t+'" data-key="'+k+'" data-qty="'+qty+'">Record</button></p>';transfers++;left-=qty}}}
@@ -70,7 +98,7 @@ if(a==="removeScan"){const s=scans.splice(+btn.dataset.index,1)[0];if(s)URL.revo
 if(a==="saveScan"){const s=scans[+btn.dataset.index],f=farm(s.farm);if(!f)return;if(s.values.some(v=>v===""||!Number.isFinite(+v)||+v<0))return notify("Fill in all three stock counts first");if(!confirm("Replace "+f.name+" "+s.type+" counts with these numbers?"))return;change(()=>{items[s.type].forEach(([k],i)=>f[s.type].stock[k]=n(s.values[i]));if(s.need!=="")f[s.type].need=n(s.need)});notify("Screenshot saved");return}
 if(a==="read"){const s=scans[+btn.dataset.index];if(!s)return;s.message="Reading image…";draw();try{if(!window.Tesseract){await new Promise((resolve,reject)=>{let script=document.createElement("script");script.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";script.onload=resolve;script.onerror=reject;document.head.append(script)})}worker ||=await Tesseract.createWorker("eng");const result=await worker.recognize(s.file);const text=result.data.text||"";const pairs=[...text.matchAll(/(\d{1,5})\s*[/|]\s*(\d{1,5})/g)].map(x=>[+x[1],+x[2]]).filter(([a,b])=>a<=b*5&&b>0);if(pairs.length>=3){s.values=pairs.slice(0,3).map(p=>p[0]);s.need=pairs[0][1];s.message="Recognised: "+pairs.slice(0,3).map(p=>p.join("/")).join(", ")+". Check the order and numbers carefully."}else{s.message="Could not reliably read three counts. Enter them manually. Found: "+text.slice(0,170).replace(/\s+/g," ")}}catch(ex){s.message="Image reader unavailable. Enter counts manually."}draw();return}
 });
-document.addEventListener("change",e=>{const el=e.target;if(el.id==="choose"){selected=el.value;draw();return}if(el.id==="pictures"){for(const file of [...el.files])scans.push({name:file.name,file,url:URL.createObjectURL(file),farm:selected,type:/silo/i.test(file.name)?"silo":"barn",values:["","",""],need:"",message:""});draw();return}if(el.dataset.scan!=null){const s=scans[+el.dataset.scan];if(!s)return;const key=el.dataset.field;if(key==="farm")s.farm=el.value;else if(key==="type"){s.type=el.value;s.values=["","",""]}else if(key==="need")s.need=el.value;else if(key.startsWith("v"))s.values[+key[1]]=el.value;draw();return}if(el.dataset.edit){const f=farm(el.dataset.id);if(!f)return;const field=el.dataset.edit,t=el.dataset.type,k=el.dataset.key,val=n(el.value);change(()=>{if(field==="rename"){f.name=el.value.trim().slice(0,48)||f.name}else if(field==="stock")f[t].stock[k]=val;else if(field==="capacity"){f[t].capacity=Math.max(50,val);f[t].need=null}else if(field==="need")f[t].need=val});notify("Saved")}}); 
+document.addEventListener("change",e=>{const el=e.target;if(el.id==="choose"){selected=el.value;draw();return}if(el.id==="pictures"){for(const file of [...el.files])scans.push({name:file.name,file,url:URL.createObjectURL(file),farm:selected,type:/silo/i.test(file.name)?"silo":"barn",values:["","",""],need:"",message:""});draw();return}if(el.dataset.scan!=null){const s=scans[+el.dataset.scan];if(!s)return;const key=el.dataset.field;if(key==="farm")s.farm=el.value;else if(key==="type"){s.type=el.value;s.values=["","",""]}else if(key==="need")s.need=el.value;else if(key.startsWith("v"))s.values[+key[1]]=el.value;draw();return}if(el.dataset.edit){const f=farm(el.dataset.id);if(!f)return;const field=el.dataset.edit,t=el.dataset.type,k=el.dataset.key,val=n(el.value);change(()=>{if(field==="rename"){f.name=el.value.trim().slice(0,48)||f.name}else if(field==="stock")f[t].stock[k]=val;else if(field==="capacity"){f[t].capacity=Math.max(50,val);f[t].need=null}else if(field==="need")f[t].need=val},false);if(field==="stock"||field==="capacity"||field==="need")refreshVisibleFarmNumbers(f,t);notify("Saved")}}); 
 document.addEventListener("submit",e=>{if(e.target.id==="add"){e.preventDefault();const name=new FormData(e.target).get("name").trim();if(!name)return;change(()=>{const f=newFarm(name);state.farms.push(f);selected=f.id});notify("Farm added and selected")}else if(e.target.id==="move"){e.preventDefault();const data=new FormData(e.target),[t,k]=data.get("material").split(":");transfer(data.get("from"),data.get("to"),t,k,data.get("quantity"))}});
 $("import").addEventListener("change",async e=>{const file=e.target.files[0];if(!file)return;try{const v=JSON.parse(await file.text());if(!Array.isArray(v.farms)||!v.farms.length)throw Error("Invalid backup");if(confirm("Replace your current farms and counts with this backup?"))change(()=>{state=v;selected=main().id})}catch(ex){notify("Not a valid Farm Tally backup")}e.target.value=""});
 draw();
