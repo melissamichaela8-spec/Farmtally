@@ -1,7 +1,6 @@
-// Farm Tally cloud project configuration.
-// Only put your Supabase PROJECT URL and public PUBLISHABLE/ANON key here.
-// Never add a secret or service_role key to a public GitHub repository.
+// Public Supabase connection for Farm Tally. This publishable key is safe for browser use.
+// Never put a secret/service_role API key here.
 window.FARM_TALLY_SUPABASE = {
-  url: "",
-  publishableKey: ""
+  url: "https://wkdxbramkyjkvihshbwd.supabase.co",
+  publishableKey: "sb_publishable_pMflwaXdP9p7O_RsURUGXQ_IJW8y30k"
 };
