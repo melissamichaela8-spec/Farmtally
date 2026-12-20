@@ -68,8 +68,17 @@ function refreshVisibleFarmNumbers(f,t){
     }
   }
 }
+function overviewRows(f,t){
+ const req=need(f,t);
+ return '<div class="rows"><div class="head">Material</div><div class="head">Have (all)</div><div class="head">Need</div><div class="head">Short</div>'+
+ items[t].map(([k,label])=>{
+   const total=sum(t,k),short=Math.max(0,req-total);
+   const atMain=n(f[t].stock[k]);
+   return '<div class="name">'+label+'<small>'+atMain+' on main · '+(total-atMain)+' on baby farms</small></div><div class="num">'+total+'</div><div class="num">'+req+'</div><div class="num '+(short?'short':'ready')+'">'+(short?'−'+short:'✓')+'</div>'
+ }).join('')+'</div>';
+}
 function overview(){const f=main();let out='<div class="heading"><h2>Main farm upgrades</h2><button class="btn ghost" data-action="undo">↶ Undo</button></div><div class="grid">';
-for(const t of types){const req=need(f,t),ready=items[t].filter(([k])=>f[t].stock[k]>=req).length;out+='<article class="card"><div class="heading"><h3>'+(t==="barn"?"🏠 Barn":"🌾 Silo")+'</h3><span class="tag">'+f[t].capacity+' → '+(f[t].capacity+step(f[t].capacity))+'</span></div><p class="muted">'+ready+'/3 materials ready · '+req+' of each required</p>'+rows(f,t)+'<button class="btn ghost" data-tab="farms">Update inventory</button></article>'}out+='</div><div class="heading"><h2>Baby farm donations</h2></div><article class="card">';
+for(const t of types){const req=need(f,t),ready=items[t].filter(([k])=>sum(t,k)>=req).length;out+='<article class="card"><div class="heading"><h3>'+(t==="barn"?"🏠 Barn":"🌾 Silo")+'</h3><span class="tag">'+f[t].capacity+' → '+(f[t].capacity+step(f[t].capacity))+'</span></div><p class="muted"><strong>Combined across all farms</strong> · '+ready+'/3 materials ready · '+req+' of each required</p>'+overviewRows(f,t)+'<button class="btn ghost" data-tab="farms">Update inventory</button></article>'}out+='</div><div class="heading"><h2>Baby farm donations</h2></div><article class="card">';
 let transfers=0;for(const t of types)for(const [k,label] of items[t]){let left=Math.max(0,need(f,t)-f[t].stock[k]);for(const donor of state.farms.filter(a=>a.id!==f.id)){let qty=Math.min(left,n(donor[t].stock[k]));if(qty){out+='<p><strong>'+qty+' '+label+'</strong> from '+escapeHTML(donor.name)+' <button class="btn ghost" data-action="transfer" data-from="'+donor.id+'" data-to="'+f.id+'" data-type="'+t+'" data-key="'+k+'" data-qty="'+qty+'">Record</button></p>';transfers++;left-=qty}}}
 if(!transfers)out+='<p class="muted">No spare upgrade materials to transfer yet. Add your baby farms under My farms.</p>';
 out+='</article><div class="heading"><h2>Totals across all farms</h2></div><article class="card tablewrap">';
