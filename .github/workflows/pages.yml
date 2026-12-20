@@ -1,0 +1,40 @@
+name: Publish Farm Tally
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract standalone website package
+        run: |
+          if [ -f farm-tally-source.tar.gz.b64 ]; then
+            base64 -d farm-tally-source.tar.gz.b64 | tar xzf -
+          fi
+      - name: Commit readable website sources to GitHub
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html app.js styles.css sw.js manifest.webmanifest icon-192.png icon-512.png README.md .nojekyll
+          if ! git diff --cached --quiet; then
+            git commit -m "Unpack Farm Tally website source files"
+            git push
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
