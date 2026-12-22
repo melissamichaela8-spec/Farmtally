@@ -163,6 +163,14 @@ async function replaceShared(){
  busy=true;
  try{
   const current=await api("read");
+  if(!validData(current.data))throw Error("Shared farm data could not be verified.");
+  const localIds=new Set((state.farms||[]).map(f=>f.id));
+  const cloudOnly=current.data.farms.filter(f=>!localIds.has(f.id));
+  if(cloudOnly.length){
+    conflict=true;
+    toast("Upload blocked to protect "+cloudOnly.length+" farm(s) missing from this device. Your complete shared collection is still safe. Export a backup, then choose Use shared copy.");
+    return;
+  }
   const result=await api("save",{data:state,expectedRevision:Number(current.revision)});
   revision=Number(result.revision);dirty=false;conflict=false;persist();
   toast("Shared collection updated from this device.");
