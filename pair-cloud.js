@@ -10,7 +10,7 @@ let revision=Number.isSafeInteger(old.revision)?old.revision:0;
 let dirty=!!old.dirty;
 let busy=false, conflict=false, notice="", lastCheck=0, timer=null;
 let draft="";
-let ready=!!key,monitorStarted=false;
+let ready=!!key,monitorStarted=false,serverFarmCount=null,lastVerified=0;
 function persist(){if(key)localStorage.setItem(STORAGE,JSON.stringify({key,revision,dirty}));else localStorage.removeItem(STORAGE)}
 function toast(text){notice=text;render()}
 function esc(s){return escapeHTML(s)}
@@ -45,7 +45,8 @@ function statusHTML(){
  }else{
   out+='<p class="tip">'+(conflict?'⚠ Changes on this device and the other device need resolving. Export a backup before choosing.':dirty?'📱 Some changes are saved locally and still need to sync.':'✓ Your farms are linked. Changes sync when your devices are online.')+'</p>';
   out+='<label class="field">Your private pairing link<input id="pair-link" readonly value="'+esc(shareLink())+'" aria-label="Private pairing link"></label>';
-  out+='<div class="buttons"><button type="button" class="btn" data-pair="copy">📋 Copy pairing link</button><button type="button" class="btn ghost" data-pair="check">↻ Check sync</button></div>';
+  out+='<div class="buttons"><button type="button" class="btn" data-pair="copy">📋 Copy pairing link</button><button type="button" class="btn ghost" data-pair="check">↻ Check sync</button><button type="button" class="btn ghost" data-pair="get">⬇ Restore shared farms</button></div>';
+  out+='<p class="muted">Device: '+(Array.isArray(state?.farms)?state.farms.length:0)+' farm(s) · Shared: '+(Number.isFinite(serverFarmCount)?serverFarmCount+' farm(s)':'not checked')+' · Last cloud check: '+(lastVerified?new Date(lastVerified).toLocaleTimeString():'not checked')+'</p>';
   if(conflict)out+='<div class="buttons"><button type="button" class="btn ghost" data-pair="get">Use shared copy</button><button type="button" class="btn ghost" data-pair="replace">Upload this device instead</button></div>';
   out+='<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:750">Change or disconnect pairing</summary><p class="muted">Disconnecting does not delete your farm counts on this device or the shared copy. Export a backup before switching collections.</p>'+joinForm()+'<div class="buttons"><button type="button" class="btn danger" data-pair="disconnect">Disconnect this device</button></div></details>';
  }
@@ -99,6 +100,8 @@ async function readRemote(manual=false){
  try{
   const remote=await api("read");
   if(!validData(remote.data))throw Error("The shared data is invalid.");
+  serverFarmCount=remote.data.farms.length;
+  lastVerified=Date.now();
   const remoteChanged=Number(remote.revision)!==revision||JSON.stringify(remote.data)!==JSON.stringify(state);
   if(remoteChanged){
    if(dirty){
@@ -107,14 +110,17 @@ async function readRemote(manual=false){
      return;
    }
    // Do not interrupt an active material count input, or the mobile keyboard.
-   if(document.activeElement?.matches("input:not([readonly]),select,textarea"))return;
+   if(document.activeElement?.matches("input:not([readonly]),select,textarea")){
+     if(manual)toast("Tap outside the current input and check again. Your cloud still has "+serverFarmCount+" farms.");
+     return;
+   }
    state=remote.data;revision=Number(remote.revision);dirty=false;persist();
    selected=main().id;
    save(); // IMPORTANT: keep the downloaded farm list after page reload.
    draw();
    toast("Latest shared farms and counts saved to this device.");
   }else if(dirty){setTimeout(syncSave,100)}
-  else if(manual)toast("Your farms are up to date.");
+  else if(manual)toast("Verified with the cloud: "+serverFarmCount+" farm(s). This device has "+state.farms.length+" farm(s).");
  }catch(e){toast("Sync check failed: "+e.message)}
  finally{busy=false}
 }
@@ -152,6 +158,7 @@ async function getShared(){
  try{
   const remote=await api("read");
   if(!validData(remote.data))throw Error("Shared data is invalid");
+  serverFarmCount=remote.data.farms.length;lastVerified=Date.now();
   state=remote.data;selected=main().id;save();revision=Number(remote.revision);dirty=false;conflict=false;persist();draw();
   toast("This device now has the shared counts.");
  }catch(e){toast("Could not download shared counts: "+e.message)}
