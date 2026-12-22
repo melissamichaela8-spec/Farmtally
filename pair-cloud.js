@@ -43,7 +43,7 @@ function statusHTML(){
   out+='<div class="buttons"><button type="button" class="btn" data-pair="create">Start sharing these farms</button></div>';
   out+='<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:750">Already have a pairing link? Join here</summary>'+joinForm()+'</details>';
  }else{
-  out+='<p class="tip">'+(conflict?'⚠ Changes on this device and the other device need resolving. Export a backup before choosing.':dirty?'📱 Some changes are saved locally and still need to sync.':'✓ Your farms are linked. Changes sync when your devices are online.')+'</p>';
+  out+='<p class="tip">'+(conflict?'⚠ Sync paused. This device and cloud differ; review both copies before replacing either.':dirty?'📱 Changes saved on this device. Cloud upload is still pending.':lastVerified?'✓ Cloud checked. This device is connected to the shared collection.':'🔗 Device paired. Cloud contents have not been checked in this session yet.')+'</p>';
   out+='<label class="field">Your private pairing link<input id="pair-link" readonly value="'+esc(shareLink())+'" aria-label="Private pairing link"></label>';
   out+='<div class="buttons"><button type="button" class="btn" data-pair="copy">📋 Copy pairing link</button><button type="button" class="btn ghost" data-pair="check">↻ Check sync</button><button type="button" class="btn ghost" data-pair="get">⬇ Restore shared farms</button></div>';
   out+='<p class="muted">Device: '+(Array.isArray(state?.farms)?state.farms.length:0)+' farm(s) · Shared: '+(Number.isFinite(serverFarmCount)?serverFarmCount+' farm(s)':'not checked')+' · Last cloud check: '+(lastVerified?new Date(lastVerified).toLocaleTimeString():'not checked')+'</p>';
@@ -58,7 +58,7 @@ function joinForm(){return '<form id="pair-join"><label class="field">Paste a pa
 function render(){const el=document.getElementById("cloud-settings");if(el)el.innerHTML=statusHTML()}
 function localChanged(){
  if(!ready)return;
- dirty=true;persist();if(timer)clearTimeout(timer);
+ dirty=true;persist();render();if(timer)clearTimeout(timer);
  if(!conflict)timer=setTimeout(()=>syncSave(),850);
 }
 async function syncSave(){
@@ -85,6 +85,7 @@ async function syncSave(){
   }
   const result=await api("save",{data:JSON.parse(snapshot),expectedRevision:expected});
   revision=Number(result.revision);
+  lastVerified=Date.now();serverFarmCount=localFarms.length;
   dirty=JSON.stringify(state)!==snapshot;
   persist();
   if(dirty)timer=setTimeout(()=>syncSave(),400);else{notice="All changes synced.";render()}
@@ -159,6 +160,8 @@ async function getShared(){
   const remote=await api("read");
   if(!validData(remote.data))throw Error("Shared data is invalid");
   serverFarmCount=remote.data.farms.length;lastVerified=Date.now();
+  // Preserve the local version before explicitly restoring a cloud snapshot.
+  localStorage.setItem("farm-tally-before-restore",JSON.stringify({savedAt:new Date().toISOString(),data:state}));
   state=remote.data;selected=main().id;save();revision=Number(remote.revision);dirty=false;conflict=false;persist();draw();
   toast("This device now has the shared counts.");
  }catch(e){toast("Could not download shared counts: "+e.message)}
