@@ -115,6 +115,8 @@ async function readRemote(manual=false){
      if(manual)toast("Tap outside the current input and check again. Your cloud still has "+serverFarmCount+" farms.");
      return;
    }
+   // Keep the previous device snapshot in case this cloud version lacks newer counts.
+   try{localStorage.setItem("farm-tally-before-auto-sync",JSON.stringify({savedAt:new Date().toISOString(),data:state}));}catch(e){console.warn("Could not keep auto-sync recovery copy",e)}
    state=remote.data;revision=Number(remote.revision);dirty=false;persist();
    selected=main().id;
    save(); // IMPORTANT: keep the downloaded farm list after page reload.
