@@ -139,7 +139,7 @@ if(a==="stepStock"&&f&&items[t]?.some(([key])=>key===btn.dataset.key)){
  refreshVisibleFarmNumbers(f,t);
  return;
 }
-if(a==="undo"){if(undo.length){const previous=JSON.parse(JSON.stringify(state));state=JSON.parse(undo.pop());save();window.farmCloud?.localChanged(previous,JSON.parse(JSON.stringify(state)));draw();notify("Undone locally")}return}
+if(a==="undo"){if(undo.length){const previous=JSON.parse(JSON.stringify(state));state=JSON.parse(undo.pop());save();window.farmCloud?.localChanged(previous,JSON.parse(JSON.stringify(state)),{explicitDelete:true});draw();notify("Undone locally")}return}
 if(a==="transfer")return transfer(btn.dataset.from,btn.dataset.to,t,btn.dataset.key,btn.dataset.qty);
 if(a==="sendAll"&&f&&!f.main&&items[t]){
  const recipient=main();
