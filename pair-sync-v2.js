@@ -48,6 +48,9 @@ async function api(action,extra={},k=key){
  finally{clearTimeout(timeout)}
 }
 function diff(before,after,meta){
+ if(meta?.stockDeltas?.length){
+  return meta.stockDeltas.map(({farmId,type,material,amount})=>({kind:"delta",farmId,type,field:"stock",material,amount}));
+ }
  if(meta?.stockDelta){
   const {farmId,type,material,amount}=meta.stockDelta;
   return [{kind:"delta",farmId,type,field:"stock",material,amount}];
@@ -153,7 +156,7 @@ async function loadCloud(manual=false){
       return;
     }
     initialized=true;
-    if(!paused)void flush();
+    if(!paused)setTimeout(()=>flush(),0);
     return;
   }
   if(!baseline){
@@ -179,7 +182,7 @@ function localChanged(before,after,meta={}){
  if(!paused&&!needsReview&&initialized)void flush();
 }
 async function flush(){
- if(!key||busy||paused||needsReview||!initialized||!queue.length||!navigator.onLine)return;
+ if(!key||busy||checking||paused||needsReview||!initialized||!queue.length||!navigator.onLine)return;
  busy=true;render();
  try{
   while(queue.length&&!paused){
@@ -207,9 +210,13 @@ async function keepLocal(){
  try{
   const cloud=await api("read");
   latestCloud=cloud;
-  const differences=differenceList(state,cloud.data);
   const changed=diff(cloud.data,state);
-  if(!changed.length){needsReview=false;paused=false;queue=[];initialized=true;baseline=cloud.data;revision=Number(cloud.revision);persist();if(!equal(state,cloud.data))rememberState(cloud.data);notice="Cloud inventory now matches this device.";render();return}
+  if(!changed.length){
+    if(queue.length){snapshot("Before discarding resolved pending edits");}
+    needsReview=false;paused=false;queue=[];initialized=true;baseline=cloud.data;revision=Number(cloud.revision);persist();
+    if(!equal(state,cloud.data))rememberState(cloud.data);
+    notice="Cloud inventory now matches this device.";render();return;
+  }
   if(!confirm("Apply "+changed.length+" device correction(s) to shared farms? Cloud-only farms will not be deleted. A conflicting material will stop the upload. Export a backup first."))return;
   snapshot("Before manual cloud reconciliation");
   // Existing queued operations are represented by the local state; replace with explicit reconciliation changes.
@@ -251,7 +258,7 @@ window.addEventListener("online",()=>{if(queue.length&&initialized)void flush();
 function monitor(){
  if(pollStarted)return;pollStarted=true;
  setInterval(()=>{if(document.visibilityState!=="visible")return;if(queue.length&&initialized)void flush();else void loadCloud()},12000);
- document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(queue.length)void flush();else void loadCloud()}});
+ document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(queue.length&&initialized)void flush();else void loadCloud()}});
 }
 window.farmCloud={settingsHTML,localChanged,checkCloud:()=>loadCloud(true),hasPending:()=>queue.length>0};
 monitor();if(key)setTimeout(()=>{if(queue.length&&initialized)void flush();else void loadCloud()},300);
