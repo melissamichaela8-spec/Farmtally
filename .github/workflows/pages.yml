@@ -24,5 +24,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+      - name: Allow GitHub artifact metadata to settle
+        run: sleep 18
       - id: deployment
         uses: actions/deploy-pages@v4
