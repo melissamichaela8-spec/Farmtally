@@ -47,15 +47,15 @@ async function api(action,extra={},k=key){
  }catch(e){if(e.name==="AbortError")throw Error("Connection timed out");throw e}
  finally{clearTimeout(timeout)}
 }
-function diff(before,after,meta){
- if(meta?.stockDeltas?.length){
-  return meta.stockDeltas.map(({farmId,type,material,amount})=>({kind:"delta",farmId,type,field:"stock",material,amount}));
+function diff(before,after,meta={}){
+ const changes=[],a=new Map((before.farms||[]).map(f=>[f.id,f])),
+ b=new Map((after.farms||[]).map(f=>[f.id,f]));
+ const deltas=meta.stockDeltas||(meta.stockDelta?[meta.stockDelta]:[]);
+ const deltaFields=new Set(deltas.map(x=>[x.farmId,x.type,x.material].join(":")));
+ if(meta.explicitDelete){
+  for(const f of before.farms||[])if(!b.has(f.id))
+   changes.push({kind:"deleteFarm",farmId:f.id,expectedFarm:f});
  }
- if(meta?.stockDelta){
-  const {farmId,type,material,amount}=meta.stockDelta;
-  return [{kind:"delta",farmId,type,field:"stock",material,amount}];
- }
- const changes=[],a=new Map((before.farms||[]).map(f=>[f.id,f])),b=new Map((after.farms||[]).map(f=>[f.id,f]));
  for(const f of after.farms||[]){
   const prev=a.get(f.id);
   if(!prev){changes.push({kind:"addFarm",farm:f});continue}
@@ -63,18 +63,19 @@ function diff(before,after,meta){
   if(prev.name!==f.name)changes.push({kind:"set",farmId:f.id,field:"name",expected:prev.name,value:f.name});
   for(const type of ["barn","silo"]){
    for(const field of ["capacity","need"]){
-    if(prev[type][field]!==f[type][field])changes.push({kind:"set",farmId:f.id,type,field,expected:prev[type][field],value:f[type][field]});
+    if(prev[type][field]!==f[type][field])
+     changes.push({kind:"set",farmId:f.id,type,field,expected:prev[type][field],value:f[type][field]});
    }
    for(const material of Object.keys(f[type].stock)){
-    if(prev[type].stock[material]!==f[type].stock[material]){
+    if(prev[type].stock[material]!==f[type].stock[material]
+      &&!deltaFields.has([f.id,type,material].join(":")))
      changes.push({kind:"set",farmId:f.id,type,field:"stock",material,expected:prev[type].stock[material],value:f[type].stock[material]});
-    }
    }
   }
  }
- // Never infer removals during backup import or re-sync. Only explicit deletion may delete a farm.
- if(meta?.explicitDelete){
-  for(const f of before.farms||[])if(!b.has(f.id))changes.push({kind:"deleteFarm",farmId:f.id,expectedFarm:f});
+ for(const d of deltas){
+   if(!Number.isSafeInteger(d.amount)||!d.amount)continue;
+   changes.push({kind:"delta",farmId:d.farmId,type:d.type,field:"stock",material:d.material,amount:d.amount});
  }
  return changes;
 }
