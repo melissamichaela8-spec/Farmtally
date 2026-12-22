@@ -229,7 +229,10 @@ async function keepLocal(){
   if(!confirm("Apply "+changed.length+" device correction(s) to shared farms? Cloud-only farms will not be deleted. A conflicting material will stop the upload. Export a backup first."))return;
   snapshot("Before manual cloud reconciliation");
   // Existing queued operations are represented by the local state; replace with explicit reconciliation changes.
-  queue=[{id:crypto.randomUUID(),patches:changed,at:new Date().toISOString()}];
+  queue=[];
+  for(let i=0;i<changed.length;i+=25){
+    queue.push({id:crypto.randomUUID(),patches:changed.slice(i,i+25),at:new Date().toISOString()});
+  }
   baseline=cloud.data;revision=Number(cloud.revision);
   needsReview=false;paused=false;initialized=true;persist();
   await flush();
