@@ -65,6 +65,23 @@ async function syncSave(){
  busy=true;
  const snapshot=JSON.stringify(state),expected=revision;
  try{
+  // Preflight: a device with an incomplete/stale farm list must never erase cloud farms.
+  const remote=await api("read");
+  const remoteFarms=remote.data?.farms;
+  const localFarms=JSON.parse(snapshot).farms;
+  if(!Array.isArray(remoteFarms)||!Array.isArray(localFarms))throw Error("Unable to verify the complete farm list.");
+  const localIds=new Set(localFarms.map(f=>f.id));
+  const cloudOnly=remoteFarms.filter(f=>!localIds.has(f.id));
+  if(cloudOnly.length){
+    conflict=true;
+    toast("Sync paused: this device is missing "+cloudOnly.length+" farm(s) that are safely stored in the cloud. Export a backup, then select Use shared copy in Settings to restore them. No farms were overwritten.");
+    return;
+  }
+  if(Number(remote.revision)!==expected){
+    conflict=true;
+    toast("Sync paused because another device has newer changes. Your counts remain saved here. Check Settings to choose which copy to keep.");
+    return;
+  }
   const result=await api("save",{data:JSON.parse(snapshot),expectedRevision:expected});
   revision=Number(result.revision);
   dirty=JSON.stringify(state)!==snapshot;
@@ -82,12 +99,20 @@ async function readRemote(manual=false){
  try{
   const remote=await api("read");
   if(!validData(remote.data))throw Error("The shared data is invalid.");
-  if(Number(remote.revision)!==revision){
-   if(dirty){conflict=true;toast("Both devices changed. Export a backup and choose which version to keep.");return}
-   // Preserve keyboard focus and in-progress edits while reading other devices.
-   if(document.activeElement?.matches("input,select,textarea"))return;
+  const remoteChanged=Number(remote.revision)!==revision||JSON.stringify(remote.data)!==JSON.stringify(state);
+  if(remoteChanged){
+   if(dirty){
+     conflict=true;
+     toast("Sync paused: this device has changes that differ from the cloud. Your cloud farms are safe. Export a backup, then choose which copy to use in Settings.");
+     return;
+   }
+   // Do not interrupt an active material count input, or the mobile keyboard.
+   if(document.activeElement?.matches("input:not([readonly]),select,textarea"))return;
    state=remote.data;revision=Number(remote.revision);dirty=false;persist();
-   selected=main().id;draw();toast("Latest counts received from the other device.");
+   selected=main().id;
+   save(); // IMPORTANT: keep the downloaded farm list after page reload.
+   draw();
+   toast("Latest shared farms and counts saved to this device.");
   }else if(dirty){setTimeout(syncSave,100)}
   else if(manual)toast("Your farms are up to date.");
  }catch(e){toast("Sync check failed: "+e.message)}
