@@ -201,7 +201,15 @@ async function flush(){
   }
   if(!paused&&queue.length===0)notice="All changes saved to the shared inventory.";
  }catch(e){
-  if(e.conflict){paused=true;notice="A change conflicts with another device. Nothing was discarded. Review the two copies in Settings.";}
+  if(e.conflict){
+   paused=true;
+   notice="A change conflicts with another device. Nothing was discarded. Review the two copies in Settings.";
+   try{
+    latestCloud=await api("read");
+    cloudCount=latestCloud.data?.farms?.length??null;
+    lastCheck=Date.now();
+   }catch(error){console.warn("Unable to compare latest shared counts",error)}
+  }
   else notice="Cloud currently unavailable. Your "+queue.length+" queued change(s) remain on this device: "+e.message;
  }
  finally{busy=false;render()}
@@ -240,7 +248,7 @@ async function useShared(){
  }catch(e){notice="Restore failed: "+e.message;render()}
 }
 function exportBackup(){
- const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),data:state,pending:queue},null,2)],{type:"application/json"});
+ const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),data:state,pending:queue,baseline,revision},null,2)],{type:"application/json"});
  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="farm-tally-v2-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 document.addEventListener("click",e=>{
@@ -261,6 +269,6 @@ function monitor(){
  setInterval(()=>{if(document.visibilityState!=="visible")return;if(queue.length&&initialized)void flush();else void loadCloud()},12000);
  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(queue.length&&initialized)void flush();else void loadCloud()}});
 }
-window.farmCloud={settingsHTML,localChanged,checkCloud:()=>loadCloud(true),hasPending:()=>queue.length>0};
+window.farmCloud={settingsHTML,localChanged,checkCloud:()=>loadCloud(true),hasPending:()=>queue.length>0,isPaired:()=>!!key};
 monitor();if(key)setTimeout(()=>{if(queue.length&&initialized)void flush();else void loadCloud()},300);
 })();
