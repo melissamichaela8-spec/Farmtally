@@ -1,0 +1,62 @@
+name: Farm Tally isolated sync smoke test
+on:
+  push:
+    paths:
+      - .github/workflows/farm-tally-sync-smoke.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sync-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test pairing endpoint with synthetic, unrelated farm data
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, secrets, base64, urllib.request, urllib.error
+          url = "https://wkdxbramkyjkvihshbwd.supabase.co/functions/v1/farm-tally-pair-v2"
+          key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+          def post(action, **values):
+              body = json.dumps({"action":action, "key":key, **values}).encode()
+              request = urllib.request.Request(url, data=body, method="POST", headers={
+                  "Content-Type":"application/json", "Origin":"https://melissamichaela8-spec.github.io"})
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return response.status,json.loads(response.read())
+              except urllib.error.HTTPError as e:
+                  return e.code,json.loads(e.read())
+          test_farms={"farms":[{"id":"farm-smoke-001","name":"Test farm (safe to delete)",
+                       "main":True,"barn":{"capacity":800,"need":None,"stock":{"bolt":4,"plank":2,"tape":0}},
+                       "silo":{"capacity":50,"need":None,"stock":{"nail":0,"screw":0,"panel":0}}}]}
+          status,result=post("create",data=test_farms)
+          assert status==200,(status,result)
+          def add(amount,op):
+              return post("patch",operationId=op,patches=[{
+                 "kind":"delta","farmId":"farm-smoke-001","type":"barn","field":"stock",
+                 "material":"bolt","amount":amount
+              }])
+          op_a="smoke_"+secrets.token_hex(12)
+          op_b="smoke_"+secrets.token_hex(12)
+          status,result=add(2,op_a)
+          assert status==200,(status,result)
+          status,result=add(3,op_b)
+          assert status==200,(status,result)
+          status,result=add(3,op_b)
+          assert status==200 and result.get("duplicate"),(status,result)
+          status,result=post("read")
+          assert status==200,(status,result)
+          farm=result["data"]["farms"][0]
+          assert farm["barn"]["stock"]["bolt"]==9, farm
+          op_c="smoke_"+secrets.token_hex(12)
+          status,result=post("patch",operationId=op_c,patches=[{"kind":"set","farmId":"farm-smoke-001",
+            "type":"barn","field":"stock","material":"plank","expected":2,"value":7}])
+          assert status==200,(status,result)
+          status,result=post("patch",operationId="smoke_"+secrets.token_hex(12),
+              patches=[{"kind":"set","farmId":"farm-smoke-001","type":"barn","field":"stock",
+                        "material":"plank","expected":2,"value":8}])
+          assert status==409,(status,result)
+          status,result=post("read")
+          assert status==200 and result["data"]["farms"][0]["barn"]["stock"]["plank"]==7,(status,result)
+          print("PASS: create/read, concurrent atomic deltas, retry deduplication, stale manual-edit protection")
+          PY
