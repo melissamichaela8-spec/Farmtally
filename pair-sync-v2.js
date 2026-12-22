@@ -1,7 +1,7 @@
 /* Farm Tally sync v2: durable, idempotent field-level operations. No whole-collection writes. */
 (function(){
 "use strict";
-const API="https://wkdxbramkyjkvihshbwd.supabase.co/functions/v1/farm-tally-pair";
+const API="https://wkdxbramkyjkvihshbwd.supabase.co/functions/v1/farm-tally-pair-v2";
 const STORE="farm-tally-sync-v2",PAIR="farm-tally-device-pair-v1",BACKUP="farm-tally-auto-recovery-v2";
 const SITE="https://melissamichaela8-spec.github.io/Farmtally/";
 const paired=(()=>{try{return JSON.parse(localStorage.getItem(PAIR)||"{}")}catch{return {}}})();
@@ -11,7 +11,7 @@ let queue=Array.isArray(initial.queue)?initial.queue:[];
 let baseline=initial.baseline||null;
 let revision=Number(initial.revision||0),busy=false,paused=false,notice="",cloudCount=null,lastCheck=0;
 let latestCloud=null,working=false,checking=false,pollStarted=false,dirtyView=false;
-let needsReview=false;
+let needsReview=false,initialized=false;
 const canonical=x=>JSON.stringify(x,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const equal=(a,b)=>canonical(a)===canonical(b);
 const human=x=>escapeHTML(String(x));
@@ -147,17 +147,25 @@ async function loadCloud(manual=false){
   const remote=await api("read");
   if(!Array.isArray(remote.data?.farms))throw Error("Invalid cloud farm list");
   latestCloud=remote;cloudCount=remote.data.farms.length;lastCheck=Date.now();
-  if(queue.length){if(!busy&&!paused)void flush();return}
+  if(queue.length){
+    if(!baseline){
+      needsReview=true;notice="Unsynced edits were found, but this device has no cloud starting point. Review and preserve them before syncing.";
+      return;
+    }
+    initialized=true;
+    if(!paused)void flush();
+    return;
+  }
   if(!baseline){
-   if(equal(state,remote.data)){baseline=remote.data;revision=Number(remote.revision);persist();notice="Both devices match the cloud."}
+   if(equal(state,remote.data)){baseline=remote.data;revision=Number(remote.revision);initialized=true;persist();notice="Both devices match the cloud."}
    else{needsReview=true;notice="Your device and cloud differ. Review before syncing."}
   }else if(!equal(state,baseline)){
    needsReview=true;notice="Your local counts differ from the last saved cloud copy. Review before syncing.";
   }else if(!equal(baseline,remote.data)){
    snapshot("Before cloud download");
-   baseline=remote.data;revision=Number(remote.revision);persist();rememberState(remote.data);
+   baseline=remote.data;revision=Number(remote.revision);initialized=true;persist();rememberState(remote.data);
    notice="Received updated farm counts.";
-  }else{revision=Number(remote.revision);persist();if(manual)notice="Cloud verified: your counts are current."}
+  }else{revision=Number(remote.revision);initialized=true;persist();if(manual)notice="Cloud verified: your counts are current."}
  }catch(e){notice="Cloud check failed: "+e.message}
  finally{checking=false;render()}
 }
@@ -168,10 +176,10 @@ function localChanged(before,after,meta={}){
  const id=crypto.randomUUID();
  queue.push({id,patches,at:new Date().toISOString()});
  persist();render();
- if(!paused&&!needsReview)void flush();
+ if(!paused&&!needsReview&&initialized)void flush();
 }
 async function flush(){
- if(!key||busy||paused||needsReview||!queue.length||!navigator.onLine)return;
+ if(!key||busy||paused||needsReview||!initialized||!queue.length||!navigator.onLine)return;
  busy=true;render();
  try{
   while(queue.length&&!paused){
@@ -201,13 +209,13 @@ async function keepLocal(){
   latestCloud=cloud;
   const differences=differenceList(state,cloud.data);
   const changed=diff(cloud.data,state);
-  if(!changed.length){needsReview=false;paused=false;queue=[];baseline=cloud.data;revision=Number(cloud.revision);persist();notice="No differences to upload.";render();return}
+  if(!changed.length){needsReview=false;paused=false;queue=[];initialized=true;baseline=cloud.data;revision=Number(cloud.revision);persist();if(!equal(state,cloud.data))rememberState(cloud.data);notice="Cloud inventory now matches this device.";render();return}
   if(!confirm("Apply "+changed.length+" device correction(s) to shared farms? Cloud-only farms will not be deleted. A conflicting material will stop the upload. Export a backup first."))return;
   snapshot("Before manual cloud reconciliation");
   // Existing queued operations are represented by the local state; replace with explicit reconciliation changes.
   queue=[{id:crypto.randomUUID(),patches:changed,at:new Date().toISOString()}];
   baseline=cloud.data;revision=Number(cloud.revision);
-  needsReview=false;paused=false;persist();
+  needsReview=false;paused=false;initialized=true;persist();
   await flush();
  }catch(e){notice="Could not prepare correction: "+e.message;render()}
 }
@@ -218,7 +226,7 @@ async function useShared(){
   const cloud=await api("read");
   if(!Array.isArray(cloud.data?.farms)||!cloud.data.farms.length)throw Error("Cloud collection is invalid");
   snapshot("Before restoring shared farm counts");
-  queue=[];baseline=cloud.data;revision=Number(cloud.revision);needsReview=false;paused=false;
+  queue=[];baseline=cloud.data;revision=Number(cloud.revision);needsReview=false;paused=false;initialized=true;
   latestCloud=cloud;cloudCount=cloud.data.farms.length;lastCheck=Date.now();persist();
   rememberState(cloud.data);notice="Shared counts restored on this device.";render();
  }catch(e){notice="Restore failed: "+e.message;render()}
@@ -239,12 +247,12 @@ document.addEventListener("click",e=>{
  }
 });
 document.addEventListener("focusout",()=>{if(dirtyView)setTimeout(()=>{if(!document.activeElement?.matches("input:not([readonly]),select,textarea")&&dirtyView){draw();dirtyView=false}},100)});
-window.addEventListener("online",()=>{if(queue.length)void flush();else void loadCloud()});
+window.addEventListener("online",()=>{if(queue.length&&initialized)void flush();else void loadCloud()});
 function monitor(){
  if(pollStarted)return;pollStarted=true;
- setInterval(()=>{if(document.visibilityState!=="visible")return;if(queue.length)void flush();else void loadCloud()},12000);
+ setInterval(()=>{if(document.visibilityState!=="visible")return;if(queue.length&&initialized)void flush();else void loadCloud()},12000);
  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(queue.length)void flush();else void loadCloud()}});
 }
 window.farmCloud={settingsHTML,localChanged,checkCloud:()=>loadCloud(true),hasPending:()=>queue.length>0};
-monitor();if(key)setTimeout(()=>{if(queue.length)void flush();else void loadCloud()},300);
+monitor();if(key)setTimeout(()=>{if(queue.length&&initialized)void flush();else void loadCloud()},300);
 })();
