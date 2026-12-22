@@ -5,7 +5,7 @@ const API="https://wkdxbramkyjkvihshbwd.supabase.co/functions/v1/farm-tally-pair
 const STORE="farm-tally-sync-v2",PAIR="farm-tally-device-pair-v1",BACKUP="farm-tally-auto-recovery-v2";
 const SITE="https://melissamichaela8-spec.github.io/Farmtally/";
 const paired=(()=>{try{return JSON.parse(localStorage.getItem(PAIR)||"{}")}catch{return {}}})();
-const key=typeof paired.key==="string"?paired.key:"";
+let key=typeof paired.key==="string"?paired.key:"";
 const initial=(()=>{try{return JSON.parse(localStorage.getItem(STORE)||"{}")}catch{return {}}})();
 let queue=Array.isArray(initial.queue)?initial.queue:[];
 let baseline=initial.baseline||null;
@@ -121,7 +121,7 @@ function differenceList(local,remote){
 function settingsHTML(){
  let out='<article class="card"><h3>☁ Shared farm inventory</h3><p class="muted">Phone and tablet use individual, safely recorded changes. No email login is needed.</p>';
  if(!key){
-  return out+'<p>This device has not been paired. The existing local counts are still available.</p><p>Open your original private pairing link on this device to connect it, or use the old Settings pairing screen if needed.</p></article>';
+  return out+'<p>This device is not paired yet. Your local counts are untouched.</p><form id="v2-pair"><label class="field">Private pairing link<input name="pair" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the link from your other device" required></label><button class="btn" type="submit">Connect this device</button></form></article>';
  }
  const status=paused||needsReview?'⚠ Review needed before syncing':queue.length?'📱 '+queue.length+' change(s) waiting to sync':checking?'🔄 Checking shared inventory':lastCheck?'✓ Checked against shared inventory':'🔗 Paired, not yet checked';
  out+='<p class="tip">'+status+'</p>';
@@ -251,6 +251,31 @@ function exportBackup(){
  const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),data:state,pending:queue,baseline,revision},null,2)],{type:"application/json"});
  const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="farm-tally-v2-backup.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+async function pairNewDevice(raw){
+ const proposed=keyFrom(raw);
+ if(!proposed){notify("Invalid pairing link. Copy the complete link from your other device.");return}
+ if(key&&key!==proposed){notify("This device is already paired. Back up your current farm counts before changing its collection.");return}
+ try{
+  const cloud=await api("read",{},proposed);
+  if(!Array.isArray(cloud.data?.farms)||!cloud.data.farms.length)throw Error("Shared farms are invalid");
+  if(!confirm("Connect this device to "+cloud.data.farms.length+" existing shared farms? Your local counts will be preserved until you choose which copy to use."))return;
+  key=proposed;
+  localStorage.setItem(PAIR,JSON.stringify({...paired,key:proposed}));
+  latestCloud=cloud;cloudCount=cloud.data.farms.length;lastCheck=Date.now();
+  initialized=false;paused=false;
+  if(equal(state,cloud.data)){
+   baseline=cloud.data;revision=Number(cloud.revision);initialized=true;needsReview=false;notice="Connected. Your farm counts match.";
+  }else{
+   needsReview=true;notice="Device connected. Compare your local counts with the shared copy before replacing anything.";
+  }
+  persist();view="settings";draw();render();
+ }catch(e){notify("Could not pair this device: "+e.message)}
+}
+document.addEventListener("submit",e=>{
+ if(e.target.id!=="v2-pair")return;
+ e.preventDefault();
+ void pairNewDevice(new FormData(e.target).get("pair"));
+});
 document.addEventListener("click",e=>{
  const el=e.target.closest("button[data-v2]");if(!el)return;
  const act=el.dataset.v2;
@@ -270,5 +295,12 @@ function monitor(){
  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){if(queue.length&&initialized)void flush();else void loadCloud()}});
 }
 window.farmCloud={settingsHTML,localChanged,checkCloud:()=>loadCloud(true),hasPending:()=>queue.length>0,isPaired:()=>!!key};
-monitor();if(key)setTimeout(()=>{if(queue.length&&initialized)void flush();else void loadCloud()},300);
+monitor();
+const invite=new URLSearchParams(location.hash.replace(/^#/,"")).get("pair");
+if(invite){
+ try{history.replaceState(null,"",location.pathname+location.search)}catch{}
+ if(!key){view="settings";draw();void pairNewDevice(invite)}
+ else if(invite!==key){notice="This device already has a different pairing key. Export a backup before changing collections.";render()}
+}
+if(key)setTimeout(()=>{if(queue.length&&initialized)void flush();else void loadCloud()},300);
 })();
